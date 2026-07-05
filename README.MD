@@ -58,7 +58,7 @@ Build a real-time operational dashboard monitoring TPV (Total Payment Volume), A
 
 ---
 
-### Option 2: Local Development (Kafka-Based)
+### Option 2: Local Development (Kafka + Flink)
 
 ```mermaid
 flowchart LR
@@ -71,45 +71,21 @@ flowchart LR
     end
 
     subgraph Processing["⚙️ Processing"]
-        C1["Apache Spark Streaming"]
-        C2["Apache Flink"]
-        C3["Kafka Streams"]
+        C["Apache Flink<br/>(JobManager + TaskManager)"]
     end
 
     subgraph Storage["💾 Storage & Analytics"]
-        D1["PostgreSQL"]
-        D2["MongoDB"]
-        D3["ClickHouse"]
+        D["PostgreSQL"]
     end
 
     subgraph Dashboard["📊 Dashboarding"]
-        E1["Grafana"]
-        E2["Metabase"]
-        E3["Streamlit"]
+        E["Grafana"]
     end
 
     A -->|"Produce payment events"| B
-    B -->|"Consume & process"| C1
-    B -->|"Consume & process"| C2
-    B -->|"Consume & process"| C3
-    C1 -->|"Store results"| D1
-    C1 -->|"Store results"| D2
-    C1 -->|"Store results"| D3
-    C2 -->|"Store results"| D1
-    C2 -->|"Store results"| D2
-    C2 -->|"Store results"| D3
-    C3 -->|"Store results"| D1
-    C3 -->|"Store results"| D2
-    C3 -->|"Store results"| D3
-    D1 -->|"Visualize"| E1
-    D1 -->|"Visualize"| E2
-    D1 -->|"Visualize"| E3
-    D2 -->|"Visualize"| E1
-    D2 -->|"Visualize"| E2
-    D2 -->|"Visualize"| E3
-    D3 -->|"Visualize"| E1
-    D3 -->|"Visualize"| E2
-    D3 -->|"Visualize"| E3
+    B -->|"Consume with Kafka Source"| C
+    C -->|"Calculate auth rates,<br/>categorize declines"| D
+    D -->|"Visualize"| E
 ```
 
 **Data Generation (The Mock Google Pay App):** Write a Python script that generates mock payment events (Authorization requests, Captures, Reversals, and Declines with codes like 51 or 05) and streams them.
@@ -117,27 +93,20 @@ flowchart LR
 **Ingestion (Local Kafka):**
 Stream these events into a local Kafka topic. This setup is perfect for development, testing, and learning without incurring cloud costs. Kafka mimics Google Pay's gateway handling millions of concurrent split-second transactions.
 
-**Processing (Apache Spark Streaming / Apache Flink / Kafka Streams):**
-Process the stream using your preferred local streaming engine:
-- **Apache Spark Streaming:** Great for batch-and-stream unified processing
-- **Apache Flink:** True streaming with low latency
-- **Kafka Streams:** Lightweight, Kafka-native processing
-
-You will write code to:
-- Calculate real-time Authorization Rates (approvals / total attempts).
+**Processing (Apache Flink):**
+Use Flink to process the stream in real-time. Flink provides true streaming with low latency, exactly‑once semantics, and rich state management – ideal for payment funnel analytics. You will write a Flink job to:
+- Calculate real‑time Authorization Rates (approvals / total attempts).
 - Categorize declines into 'Soft' and 'Hard' types for analysis and anomaly detection.
+- Maintain per‑merchant, per‑bank state for accurate aggregations.
 
-**Storage & Analytics (Local PostgreSQL / MongoDB / ClickHouse):**
-Store the cleaned data in a local database. Structure it using partitioned tables to optimize for heavy query loads.
-- **PostgreSQL:** Reliable, full-featured SQL database
-- **MongoDB:** Flexible document store for JSON-like data
-- **ClickHouse:** High-performance columnar database for analytics
+**Storage & Analytics (PostgreSQL):**
+Write the processed results into a local PostgreSQL database. Flink can sink data directly to a JDBC table, storing metrics such as:
+- Authorization rate per merchant per minute.
+- Soft decline count by bank.
+- Total Payment Volume (TPV) per hour.
 
-**Dashboarding (Grafana / Metabase / Streamlit):**
-Build a real-time operational dashboard monitoring TPV (Total Payment Volume), Auth Latency (P50/P99), and your Top Decline Reasons by Country/Issuer Bank.
-- **Grafana:** Powerful, customizable dashboards with real-time capabilities
-- **Metabase:** User-friendly BI tool with simple setup
-- **Streamlit:** Python-native dashboards for quick prototyping
+**Dashboarding (Grafana):**
+Connect Grafana to PostgreSQL and build a real‑time operational dashboard monitoring TPV, Auth Latency (P50/P99), and Top Decline Reasons by Merchant/Bank.
 
 ---
 
@@ -157,41 +126,117 @@ By building this specific use case, you will solve the exact problems payments d
 
 Don't worry about building it all at once. Start by writing the mock transaction generator in Python.
 
-### For Local Kafka Setup:
-1. **Install Kafka:** Use Docker for a quick setup:
-   ```bash
-   docker run -d --name kafka -p 9092:9092 apache/kafka:latest
-   ```
-2. **Create a Topic:**
-   ```bash
-   docker exec kafka kafka-topics --create --topic payment-events --bootstrap-server localhost:9092
-   ```
-3. **Generate & Stream Data:** Run your Python script to produce payment events to Kafka.
-4. **Process & Store:** Use Spark Streaming or Kafka Streams to process and store data locally.
-5. **Visualize:** Connect Grafana or Streamlit to your local database for real-time dashboards.
+### Quickstart: Simulate Payment Events
+
+#### 1. Start Kafka with Docker Compose
+
+```bash
+# From the project root (caffeinated-kafka-payment)
+docker compose up -d
+```
+
+Verify Kafka is running:
+
+```bash
+docker compose ps
+```
+
+#### 2. Create the Kafka Topic
+
+```bash
+docker exec -it kafka kafka-topics --create --topic payment-events \
+  --bootstrap-server localhost:9092 --partitions 3 --replication-factor 1
+```
+
+#### 3. Install Python Dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+#### 4. Run the Producer
+
+Choose how you want to simulate events:
+
+| Command | What it does |
+|---------|-------------|
+| `python kafka_producer.py --once` | Sends **one batch** (5 lifecycles) and exits — good for testing |
+| `python kafka_producer.py` | Streams continuously — sends 5 lifecycles **every 60 seconds** |
+| `python kafka_producer.py --interval 300` | Streams 5 lifecycles **every 5 minutes** |
+| `python kafka_producer.py --batch 10 --interval 600` | Streams 10 lifecycles **every 10 minutes** |
+
+Press **Ctrl+C** to stop the continuous stream.
+
+#### 5. Verify Events in Kafka
+
+Check the messages are flowing using Kafka UI at **http://localhost:8080**:
+
+1. Go to Topics → `payment-events`
+2. Click "Messages" to browse live events
+3. You should see payment lifecycles appearing
+
+Or verify via CLI:
+
+```bash
+docker exec -it kafka kafka-console-consumer \
+  --topic payment-events --bootstrap-server localhost:9092 \
+  --from-beginning --max-messages 5
+```
+
+#### 6. View the Data Generator Docs
+
+For full details on the payment lifecycle state machine:
+
+```
+open DATA_GENERATOR.MD
+```
+
+### What Happens When You Run It
+
+Each batch produces realistic payment lifecycles like this:
+
+```
+[2026-06-24 10:30:00] 📦 Sending batch of 5 payment lifecycles...
+
+  ── Payment #1 (ID: a1b2c3d4...) ──
+  ✅ Sent: authorization     | FairPrice Group       | $ 456.78 | Partition: 1 | Offset: 0
+  ✅ Sent: capture            | FairPrice Group       | $ 456.78 | Partition: 1 | Offset: 1
+
+  ── Payment #2 (ID: e5f6g7h8...) ──
+  ✅ Sent: authorization     | Grab Holdings         | $ 123.45 | Partition: 2 | Offset: 2
+  ✅ Sent: decline            | Grab Holdings         | $ 123.45 | Partition: 2 | Offset: 3
+
+  ...
+
+⏳ Waiting 60s until next batch...
+```
+
+### For Local Kafka + Flink Pipeline:
+1. **Start Kafka + Flink:** `docker compose up -d` (uncomment the Flink services in `docker-compose.yml` first)
+2. **Create Topic:** `docker exec -it kafka kafka-topics --create --topic payment-events --bootstrap-server localhost:9092 --partitions 3`
+3. **Generate & Stream Data:** `python kafka_producer.py --interval 300` (every 5 min)
+4. **Submit Flink Job:** `docker exec -it flink-jobmanager ./bin/flink run -py /path/to/flink_job.py`
+5. **Visualize:** Open Grafana at `http://localhost:3000` and connect to PostgreSQL.
 
 ### For GCP Setup:
 1. **Generate & Stream Data:** Run your Python script to publish payment events to Pub/Sub.
 2. **Process & Store:** Use Dataflow to process and load data into BigQuery.
 3. **Visualize:** Build dashboards in Looker Studio connected to BigQuery.
 
-### Minimal Viable Pipeline:
-Start by writing the mock transaction generator in Python, land the data as raw JSON files into local storage or GCS, load it into your database, and write SQL queries to calculate the metrics. Gradually add streaming and real-time components as you progress.
-
 ## 📋 Prerequisites
 
-### For Local Kafka Setup:
-- Docker (for running Kafka locally)
-- Python 3.12
-- Kafka Python client: `pip install kafka-python`
-- Streaming engine of choice (Spark, Flink, or Kafka Streams)
-- Database of choice (PostgreSQL, MongoDB, or ClickHouse)
-- Dashboard tool (Grafana, Metabase, or Streamlit)
+### For Local Kafka + Flink Setup:
+- Docker (for running Kafka + Flink locally)
+- Python 3.10+
+- Install dependencies: `pip install -r requirements.txt`
+- Apache Flink (included in Docker Compose)
+- PostgreSQL (for storing processed results)
+- Grafana (for dashboarding)
 
 ### For GCP Setup:
 - Google Cloud Platform account
 - GCP SDK installed and configured
-- Python 3.12
+- Python 3.10+
 - Google Cloud Pub/Sub, Dataflow, and BigQuery APIs enabled
 - Looker Studio access
 
@@ -200,10 +245,10 @@ Start by writing the mock transaction generator in Python, land the data as raw 
 By completing this project, you will gain hands-on experience with:
 - Real-time stream processing architectures
 - Message queue systems (Kafka or Pub/Sub)
-- Stream processing frameworks (Spark Streaming, Flink, Kafka Streams, or Dataflow)
+- Stream processing with Apache Flink (true streaming, exactly‑once semantics, state management)
 - Time-series data modeling and partitioning strategies
 - Financial data deduplication and idempotency patterns
-- Building real-time operational dashboards
+- Building real-time operational dashboards with Grafana
 - Handling late-arriving and out-of-order data
 - Exactly-once processing semantics in streaming pipelines
 
@@ -211,6 +256,6 @@ By completing this project, you will gain hands-on experience with:
 
 - [Apache Kafka Documentation](https://kafka.apache.org/documentation/)
 - [Google Cloud Pub/Sub Documentation](https://cloud.google.com/pubsub/docs)
-- [Apache Spark Streaming Guide](https://spark.apache.org/docs/latest/streaming-programming-guide.html)
+- [Apache Flink Documentation](https://nightlies.apache.org/flink/flink-docs-stable/)
 - [Google Cloud Dataflow Documentation](https://cloud.google.com/dataflow/docs)
 - [Exactly-Once Processing Patterns](https://www.confluent.io/blog/exactly-once-semantics-are-possible-heres-how-apache-kafka-does-it/)
