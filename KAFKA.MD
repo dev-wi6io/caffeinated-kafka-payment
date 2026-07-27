@@ -257,3 +257,55 @@ Now that you have Kafka running:
 2. Use the console consumer to verify messages are flowing
 3. Build a stream processor (Spark Streaming, Flink, or Kafka Streams) to process the payment events
 4. Store the processed data in a database for dashboarding
+
+---
+
+## 🚀 Running Flink Streaming Jobs
+
+Two Flink jobs are included in `flink_jobs/`:
+
+### Job 1: Payment Funnel Analytics
+
+Processes the raw `payment-events` stream and computes:
+- **Authorization Rate** – real‑time per‑merchant and per‑bank approval ratios
+- **Decline Categorization** – splits declines into Soft (retryable) vs Hard (terminal)
+- **Windowed Aggregations** – 5‑minute tumbling window stats per merchant and bank
+- **Payment Funnel** – Authorize → Capture → Reversal conversion tracking
+
+### Job 2: Fraud & Anomaly Detection
+
+Additional use‑case demonstrating security analytics:
+- **Velocity Check** – alerts on excessive auth attempts (carding attack detection)
+- **Bank Anomaly Score** – flags banks with sudden soft‑decline spikes
+- **Double‑Capture Detection** – alerts on duplicate capture events
+
+### Deploy Steps
+
+```bash
+# 1. Copy job script to Flink container
+docker cp flink_jobs/payment_analytics_job.py flink-jobmanager:/opt/flink/
+
+# 2. Submit the job
+docker exec -it flink-jobmanager ./bin/flink run \
+  -py /opt/flink/payment_analytics_job.py
+
+# 3. Monitor at http://localhost:8081
+```
+
+For the fraud detection job:
+
+```bash
+docker cp flink_jobs/payment_fraud_alert_job.py flink-jobmanager:/opt/flink/
+docker exec -it flink-jobmanager ./bin/flink run \
+  -py /opt/flink/payment_fraud_alert_job.py
+```
+
+### View Results in PostgreSQL
+
+```bash
+docker exec -it postgresql psql -U user -d payment_analytics
+
+-- Check latest analytics
+SELECT merchant_id, auth_rate FROM merchant_auth_rates ORDER BY auth_rate;
+SELECT * FROM anomaly_alerts ORDER BY detected_at DESC LIMIT 5;
+```

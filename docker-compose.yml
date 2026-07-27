@@ -80,6 +80,7 @@ services:
       POSTGRES_PASSWORD: password  # CHANGE THIS IN PRODUCTION!
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./sql/init_schema.sql:/docker-entrypoint-initdb.d/01_init_schema.sql
 
   grafana:
     image: grafana/grafana:latest

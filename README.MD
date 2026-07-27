@@ -259,3 +259,123 @@ By completing this project, you will gain hands-on experience with:
 - [Apache Flink Documentation](https://nightlies.apache.org/flink/flink-docs-stable/)
 - [Google Cloud Dataflow Documentation](https://cloud.google.com/dataflow/docs)
 - [Exactly-Once Processing Patterns](https://www.confluent.io/blog/exactly-once-semantics-are-possible-heres-how-apache-kafka-does-it/)
+
+---
+
+## 🔥 Flink Streaming Analytics Jobs
+
+Two Flink jobs are provided for real‑time payment stream processing:
+
+### Job 1: Payment Funnel Analytics (`flink_jobs/payment_analytics_job.py`)
+
+The primary analytics job that processes the raw `payment-events` Kafka stream and computes:
+
+| Feature | Description | State |
+|---------|-------------|-------|
+| **Authorization Rate** | Real‑time ratio of approved vs total auth attempts, per merchant **and** per bank | Per‑key `ValueState` (fault‑tolerant) |
+| **Decline Categorization** | Splits declines into **Soft** (retryable: codes `12`, `96`) vs **Hard** (terminal: codes `51`, `05`) with per‑(merchant, bank) counters | Per‑key `ValueState` |
+| **Windowed Aggregations** | Per‑merchant and per‑bank stats over 5‑minute tumbling windows (auth rate, decline ratio, capture rate, TPV, unique counterparties) | Flink window state |
+| **Payment Funnel** | Tracks the Authorize → Capture → Reversal lifecycle per merchant with stage‑wise conversion rates | Per‑key `ValueState` |
+
+### Job 2: Fraud & Anomaly Detection (`flink_jobs/payment_fraud_alert_job.py`)
+
+An additional use‑case demonstrating how the same raw stream can power security analytics:
+
+| Feature | Description | State |
+|---------|-------------|-------|
+| **Velocity Check** | Alerts when a merchant exceeds N auth attempts in a sliding window (carding attack detection) | Per‑key `ValueState` (timestamp list) |
+| **Bank Anomaly Score** | Flags issuer banks whose soft‑decline ratio spikes above a threshold (possible bank outage) | Per‑key `ValueState` (rolling buffer) |
+| **Double‑Capture Detection** | Alerts when a single `payment_id` receives >1 CAPTURE event (system bug / double‑charge) | Per‑key `ValueState` (counter) |
+
+### How to Deploy the Flink Jobs
+
+#### 1. Start the Infrastructure
+
+```bash
+docker compose up -d
+```
+
+This starts Kafka, Flink (JobManager + TaskManager), PostgreSQL, and Grafana.
+
+#### 2. Create the Kafka Topic
+
+```bash
+docker exec -it kafka kafka-topics --create --topic payment-events \
+  --bootstrap-server localhost:9092 --partitions 3 --replication-factor 1
+```
+
+#### 3. Start Producing Payment Events
+
+```bash
+python kafka_producer.py --interval 300
+```
+
+#### 4. Submit the Analytics Job to Flink
+
+```bash
+# Copy the job script into the Flink container
+docker cp flink_jobs/payment_analytics_job.py flink-jobmanager:/opt/flink/
+
+# Submit the job
+docker exec -it flink-jobmanager ./bin/flink run \
+  -py /opt/flink/payment_analytics_job.py \
+  -pyarch file:///opt/flink/lib/flink-connector-kafka-3.0.1-1.18.jar
+```
+
+Or for the fraud detection job:
+
+```bash
+docker cp flink_jobs/payment_fraud_alert_job.py flink-jobmanager:/opt/flink/
+docker exec -it flink-jobmanager ./bin/flink run \
+  -py /opt/flink/payment_fraud_alert_job.py
+```
+
+#### 5. Monitor the Job
+
+Open the Flink Dashboard at **http://localhost:8081** to see:
+- Running job graphs with operator metrics
+- Backpressure, checkpoint sizes, and latency
+- TaskManager logs for debugging
+
+#### 6. View Analytics in PostgreSQL
+
+```bash
+docker exec -it postgresql psql -U user -d payment_analytics
+
+-- Check merchant auth rates
+SELECT * FROM merchant_auth_rates;
+
+-- Check latest window stats
+SELECT * FROM merchant_window_stats ORDER BY window_start DESC LIMIT 10;
+
+-- Check anomaly alerts
+SELECT * FROM anomaly_alerts ORDER BY detected_at DESC LIMIT 10;
+```
+
+#### 7. Visualize in Grafana
+
+Open **http://localhost:3000** (admin / admin) and add a PostgreSQL data source:
+- Host: `postgresql:5432`
+- Database: `payment_analytics`
+- User: `user`
+- Password: `password`
+
+Then build dashboards for:
+- **Authorization Rate** over time (per merchant / per bank)
+- **Decline Breakdown** (soft vs hard by merchant)
+- **Payment Funnel** conversion rates
+- **Anomaly Alerts** timeline
+
+### Alternative Use‑Cases for the Same Stream
+
+The raw `payment-events` Kafka stream can power many other analytics:
+
+| Use‑Case | Description | Flink Approach |
+|----------|-------------|----------------|
+| **TPV Dashboard** | Real‑time Total Payment Volume by merchant, currency, country | Windowed `SUM(amount)` aggregations |
+| **Latency Tracking** | Time between Authorization → Capture (payment processing speed) | `KeyedProcessFunction` with timer |
+| **Retry Analysis** | Track soft‑decline → retry → success/failure rates | Stateful join on `payment_id` |
+| **Cross‑Border Payments** | Flag transactions where country ≠ issuer bank country | `RichMapFunction` with enrichment |
+| **Merchant Ranking** | Top merchants by volume, approval rate, or decline rate | Windowed sorting / `TopN` function |
+| **Real‑time Alerts** | Slack / email alerts when auth rate drops below threshold | Side outputs + external sink |
+| **Settlement Projections** | Predict daily settlement amounts based on current capture rate | Windowed `SUM` with projection |
