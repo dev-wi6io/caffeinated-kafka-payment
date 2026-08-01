@@ -1,16 +1,22 @@
-# The Project: Real-Time Payment Funnel Analytics
+# Real-Time Payment Funnel Analytics System
 
-## The Problem it Solves
+## Overview
 
-In digital wallets like Google Pay, understanding payment failures and success patterns is critical for operational efficiency. If a transaction fails due to a "Soft Decline" (like a temporary bank timeout or a transient technical error), it might be worth investigating for potential optimization. Conversely, a "Hard Decline" (like insufficient funds) is typically a final state. A robust data pipeline is needed to provide real-time visibility into these transaction outcomes.
+A real-time data pipeline architecture designed to track payment authorization funnels and provide operational visibility into transaction outcomes for digital wallet systems. The system processes payment events to calculate authorization rates, categorize decline types (Soft vs Hard), and generate actionable insights for payment operations teams.
 
-Your goal is to build an end-to-end data pipeline that tracks the payment authorization funnel in real-time and identifies transaction trends and key metrics for operational insights.
+## Business Context
 
-## 🛠️ Architecture Options
+Digital wallet platforms require real-time visibility into payment transaction patterns to:
+- Monitor authorization success rates across merchants and banks
+- Identify and categorize decline reasons (Soft Declines: transient errors like bank timeouts; Hard Declines: final states like insufficient funds)
+- Enable proactive operational responses to payment processing anomalies
+- Support data-driven optimization of payment routing and retry logic
 
-You can build this pipeline using either **Google Cloud Platform (GCP)** or **Local Development** setup:
+## Architecture
 
-### Option 1: GCP Architecture (Cloud-Native)
+The system is implemented using two deployment models: a cloud-native GCP architecture and a local development environment using Kafka and Flink.
+
+### GCP Cloud-Native Architecture
 
 ```mermaid
 flowchart LR
@@ -40,25 +46,15 @@ flowchart LR
     D -->|"Query & visualize"| E
 ```
 
-**Data Generation (The Mock Google Pay App):** Write a Python script that generates mock payment events (Authorization requests, Captures, Reversals, and Declines with codes like 51 or 05) and streams them.
+**Components:**
 
-**Ingestion (Google Cloud Pub/Sub):**
-Stream these events into a Pub/Sub topic. This mimics Google Pay's gateway handling millions of concurrent split-second transactions.
+- **Data Generation**: Python-based mock Google Pay application generating payment events (Authorization, Capture, Reversal, Decline with ISO 8583 codes)
+- **Ingestion Layer**: Google Cloud Pub/Sub topic handling high-throughput event streaming with horizontal scaling
+- **Stream Processing**: Cloud Dataflow (Apache Beam) jobs performing real-time aggregation and decline categorization
+- **Storage**: BigQuery partitioned and clustered fact tables optimized for analytical queries on payment transaction data
+- **Visualization**: Looker Studio dashboards displaying TPV, auth latency percentiles, and decline analysis by geography/bank
 
-**Processing (Google Cloud Dataflow / Apache Beam):**
-Use Dataflow to process the stream. This is where your core data engineering logic lives. You will write code to:
-- Calculate real-time Authorization Rates (approvals / total attempts).
-- Categorize declines into 'Soft' and 'Hard' types for analysis and anomaly detection.
-
-**Storage & Analytics (Google BigQuery):**
-Stream the cleaned data into BigQuery. Structure it using a partitioned and clustered fact table (similar to the payment_transactions schema) to optimize for heavy query loads.
-
-**Dashboarding (Looker Studio):**
-Build a real-time operational dashboard monitoring TPV (Total Payment Volume), Auth Latency (P50/P99), and your Top Decline Reasons by Country/Issuer Bank.
-
----
-
-### Option 2: Local Development (Kafka + Flink)
+### Local Development Architecture (Kafka + Flink)
 
 ```mermaid
 flowchart LR
@@ -88,294 +84,165 @@ flowchart LR
     D -->|"Visualize"| E
 ```
 
-**Data Generation (The Mock Google Pay App):** Write a Python script that generates mock payment events (Authorization requests, Captures, Reversals, and Declines with codes like 51 or 05) and streams them.
+**Components:**
 
-**Ingestion (Local Kafka):**
-Stream these events into a local Kafka topic. This setup is perfect for development, testing, and learning without incurring cloud costs. Kafka mimics Google Pay's gateway handling millions of concurrent split-second transactions.
-
-**Processing (Apache Flink):**
-Use Flink to process the stream in real-time. Flink provides true streaming with low latency, exactly‑once semantics, and rich state management – ideal for payment funnel analytics. You will write a Flink job to:
-- Calculate real‑time Authorization Rates (approvals / total attempts).
-- Categorize declines into 'Soft' and 'Hard' types for analysis and anomaly detection.
-- Maintain per‑merchant, per‑bank state for accurate aggregations.
-
-**Storage & Analytics (PostgreSQL):**
-Write the processed results into a local PostgreSQL database. Flink can sink data directly to a JDBC table, storing metrics such as:
-- Authorization rate per merchant per minute.
-- Soft decline count by bank.
-- Total Payment Volume (TPV) per hour.
-
-**Dashboarding (Grafana):**
-Connect Grafana to PostgreSQL and build a real‑time operational dashboard monitoring TPV, Auth Latency (P50/P99), and Top Decline Reasons by Merchant/Bank.
+- **Data Generation**: Identical Python mock application producing payment lifecycle events
+- **Ingestion Layer**: Local Kafka cluster (Docker Compose) with 3 partitions for parallel processing
+- **Stream Processing**: Apache Flink with JobManager and TaskManager providing exactly-once semantics and stateful processing
+- **Storage**: PostgreSQL database with JDBC sink connector for processed metrics
+- **Visualization**: Grafana dashboards connected to PostgreSQL for real-time operational monitoring
 
 ---
 
-## 🧠 Core Financial Data Engineering Concepts You Will Master
+## System Design Principles
 
-By building this specific use case, you will solve the exact problems payments data engineers face daily:
+The architecture implements several critical patterns for financial data processing:
 
-**Idempotency & Deduplication:** Payment systems often generate multiple authorization attempts (`auth_id`) for a single purchase intent (`payment_id`), especially with retries. You will learn how to deduplicate these events in your streaming engine or database so you don't accidentally double-count Total Payment Volume (TPV) and other metrics.
+### Idempotency & Deduplication
+Payment systems generate multiple authorization attempts (`auth_id`) for a single purchase intent (`payment_id`) due to retries and fallback mechanisms. The system implements deduplication logic at the stream processing layer to prevent double-counting of Total Payment Volume (TPV) and other financial metrics. Deduplication keys are based on payment intent identifiers with windowed aggregation.
 
-**State Machine Tracking:** A payment isn't a static row; it's a state machine (Authorized → Captured → Settled). You will practice modeling data that updates over time.
+### State Machine Tracking
+Payment transactions follow a state machine pattern (Authorized → Captured → Settled → Reversed/Chargedback). The data model supports evolving transaction states over time through:
+- Event-time processing with watermarks for out-of-order events
+- Stateful stream processing maintaining per-transaction state
+- SCD (Slowly Changing Dimensions) patterns for transaction status updates
 
-**Handling Late-Arriving Data:** What happens when a user disputes a charge via a Chargeback 30 days after the purchase? You'll learn how to build pipelines that handle back-dated data updates without breaking historical financial reports.
+### Late-Arriving Data Handling
+The system accommodates back-dated events such as chargebacks occurring days or weeks after the original transaction. Processing logic includes:
+- Event-time windowing with configurable allowed lateness
+- Updates to previously computed aggregates without data inconsistency
+- Audit trail preservation for historical financial reporting
 
-**Exactly-Once Processing:** Ensure that each payment event is processed exactly once, even in the event of failures or restarts. This is critical for financial data accuracy.
+### Exactly-Once Processing Semantics
+Financial data accuracy requires guaranteed exactly-once processing despite failures or restarts. The architecture achieves this through:
+- Kafka's idempotent producer and transactional consumer patterns
+- Flink's checkpointing and savepoint mechanisms
+- Idempotent writes to downstream storage systems
 
-## 🚀 How to Start Small
+## Deployment Architecture
 
-Don't worry about building it all at once. Start by writing the mock transaction generator in Python.
+### Local Development Environment
 
-### Quickstart: Simulate Payment Events
+**Infrastructure Components:**
+- **Container Orchestration**: Docker Compose managing Kafka, Flink (JobManager + TaskManager), PostgreSQL, and Grafana
+- **Kafka Configuration**: 3-partition topic (`payment-events`) with single replication factor for local development
+- **Flink Configuration**: JobManager with 1 TaskManager (1 task slot) for local processing
+- **Database Schema**: PostgreSQL with pre-configured tables for payment metrics and fraud alerts
 
-#### 1. Start Kafka with Docker Compose
+**Deployment Steps:**
+1. Start infrastructure: `docker compose up -d`
+2. Create Kafka topic with 3 partitions
+3. Deploy Flink jobs via JobManager REST API or CLI
+4. Configure Grafana data source to PostgreSQL
 
-```bash
-# From the project root (caffeinated-kafka-payment)
-docker compose up -d
+**Configuration Files:**
+- `docker-compose.yml`: Service definitions and networking
+- `flink_jobs/`: Python Flink jobs for analytics and fraud detection
+- `sql/init_schema.sql`: Database schema initialization
+- `requirements.txt`: Python dependencies for producer and jobs
+
+### GCP Production Environment
+
+**Cloud Services:**
+- **Pub/Sub**: Topic and subscription for event ingestion
+- **Dataflow**: Streaming job templates or custom Apache Beam pipelines
+- **BigQuery**: Dataset with partitioned tables for payment transactions
+- **Looker Studio**: Dashboard definitions connected to BigQuery
+
+**Deployment Considerations:**
+- Pub/Sub topic partitioning strategy based on transaction volume
+- Dataflow worker type and autoscaling configuration
+- BigQuery table partitioning by date and clustering by merchant/bank
+- IAM roles for service accounts accessing GCP resources
+
+## Technical Specifications
+
+### Local Development Stack
+- **Container Runtime**: Docker 20.10+ with Docker Compose v2
+- **Message Broker**: Apache Kafka 3.0+ (confluentinc/cp-kafka:latest)
+- **Stream Processor**: Apache Flink 1.18+ (flink:1.18-python) with Python API
+- **Database**: PostgreSQL 15+ with JDBC driver for Flink connectivity
+- **Visualization**: Grafana 10+ with PostgreSQL data source plugin
+- **Runtime**: Python 3.10+ with dependencies in `requirements.txt`
+
+### GCP Production Stack
+- **Event Ingestion**: Google Cloud Pub/Sub with topic partitioning
+- **Stream Processing**: Cloud Dataflow (Apache Beam 2.50+) with streaming engine
+- **Analytics Warehouse**: BigQuery with partitioned tables (partitioning by ingestion time, clustering by merchant_id/bank_id)
+- **Visualization**: Looker Studio with BigQuery connector
+- **IAM**: Service accounts with least-privilege access to Pub/Sub, Dataflow, and BigQuery
+
+### Data Schema
+
+**Payment Event Schema (Kafka/PubSub message format):**
+```json
+{
+  "payment_id": "UUID",
+  "auth_id": "UUID",
+  "event_type": "authorization|capture|reversal|decline",
+  "merchant_id": "string",
+  "merchant_name": "string",
+  "bank_id": "string",
+  "bank_name": "string",
+  "amount": "decimal",
+  "currency": "string",
+  "country_code": "string",
+  "decline_code": "string|null",
+  "timestamp": "ISO8601"
+}
 ```
 
-Verify Kafka is running:
+**Database Tables (PostgreSQL/BigQuery):**
+- `merchant_auth_rates`: Real-time authorization rates per merchant
+- `merchant_window_stats`: Windowed aggregation results (5-minute tumbling windows)
+- `anomaly_alerts`: Fraud and anomaly detection alerts
+- `payment_transactions`: Raw payment event sink (optional, for debugging)
 
-```bash
-docker compose ps
-```
+## References
 
-#### 2. Create the Kafka Topic
-
-```bash
-docker exec -it kafka kafka-topics --create --topic payment-events \
-  --bootstrap-server localhost:9092 --partitions 3 --replication-factor 1
-```
-
-#### 3. Install Python Dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-#### 4. Run the Producer
-
-Choose how you want to simulate events:
-
-| Command | What it does |
-|---------|-------------|
-| `python kafka_producer.py --once` | Sends **one batch** (5 lifecycles) and exits — good for testing |
-| `python kafka_producer.py` | Streams continuously — sends 5 lifecycles **every 60 seconds** |
-| `python kafka_producer.py --interval 300` | Streams 5 lifecycles **every 5 minutes** |
-| `python kafka_producer.py --batch 10 --interval 600` | Streams 10 lifecycles **every 10 minutes** |
-
-Press **Ctrl+C** to stop the continuous stream.
-
-#### 5. Verify Events in Kafka
-
-Check the messages are flowing using Kafka UI at **http://localhost:8080**:
-
-1. Go to Topics → `payment-events`
-2. Click "Messages" to browse live events
-3. You should see payment lifecycles appearing
-
-Or verify via CLI:
-
-```bash
-docker exec -it kafka kafka-console-consumer \
-  --topic payment-events --bootstrap-server localhost:9092 \
-  --from-beginning --max-messages 5
-```
-
-#### 6. View the Data Generator Docs
-
-For full details on the payment lifecycle state machine:
-
-```
-open DATA_GENERATOR.MD
-```
-
-### What Happens When You Run It
-
-Each batch produces realistic payment lifecycles like this:
-
-```
-[2026-06-24 10:30:00] 📦 Sending batch of 5 payment lifecycles...
-
-  ── Payment #1 (ID: a1b2c3d4...) ──
-  ✅ Sent: authorization     | FairPrice Group       | $ 456.78 | Partition: 1 | Offset: 0
-  ✅ Sent: capture            | FairPrice Group       | $ 456.78 | Partition: 1 | Offset: 1
-
-  ── Payment #2 (ID: e5f6g7h8...) ──
-  ✅ Sent: authorization     | Grab Holdings         | $ 123.45 | Partition: 2 | Offset: 2
-  ✅ Sent: decline            | Grab Holdings         | $ 123.45 | Partition: 2 | Offset: 3
-
-  ...
-
-⏳ Waiting 60s until next batch...
-```
-
-### For Local Kafka + Flink Pipeline:
-1. **Start Kafka + Flink:** `docker compose up -d` (uncomment the Flink services in `docker-compose.yml` first)
-2. **Create Topic:** `docker exec -it kafka kafka-topics --create --topic payment-events --bootstrap-server localhost:9092 --partitions 3`
-3. **Generate & Stream Data:** `python kafka_producer.py --interval 300` (every 5 min)
-4. **Submit Flink Job:** `docker exec -it flink-jobmanager ./bin/flink run -py /path/to/flink_job.py`
-5. **Visualize:** Open Grafana at `http://localhost:3000` and connect to PostgreSQL.
-
-### For GCP Setup:
-1. **Generate & Stream Data:** Run your Python script to publish payment events to Pub/Sub.
-2. **Process & Store:** Use Dataflow to process and load data into BigQuery.
-3. **Visualize:** Build dashboards in Looker Studio connected to BigQuery.
-
-## 📋 Prerequisites
-
-### For Local Kafka + Flink Setup:
-- Docker (for running Kafka + Flink locally)
-- Python 3.10+
-- Install dependencies: `pip install -r requirements.txt`
-- Apache Flink (included in Docker Compose)
-- PostgreSQL (for storing processed results)
-- Grafana (for dashboarding)
-
-### For GCP Setup:
-- Google Cloud Platform account
-- GCP SDK installed and configured
-- Python 3.10+
-- Google Cloud Pub/Sub, Dataflow, and BigQuery APIs enabled
-- Looker Studio access
-
-## 🎯 Learning Outcomes
-
-By completing this project, you will gain hands-on experience with:
-- Real-time stream processing architectures
-- Message queue systems (Kafka or Pub/Sub)
-- Stream processing with Apache Flink (true streaming, exactly‑once semantics, state management)
-- Time-series data modeling and partitioning strategies
-- Financial data deduplication and idempotency patterns
-- Building real-time operational dashboards with Grafana
-- Handling late-arriving and out-of-order data
-- Exactly-once processing semantics in streaming pipelines
-
-## 📚 Additional Resources
-
-- [Apache Kafka Documentation](https://kafka.apache.org/documentation/)
-- [Google Cloud Pub/Sub Documentation](https://cloud.google.com/pubsub/docs)
-- [Apache Flink Documentation](https://nightlies.apache.org/flink/flink-docs-stable/)
-- [Google Cloud Dataflow Documentation](https://cloud.google.com/dataflow/docs)
-- [Exactly-Once Processing Patterns](https://www.confluent.io/blog/exactly-once-semantics-are-possible-heres-how-apache-kafka-does-it/)
+- Apache Kafka Documentation: https://kafka.apache.org/documentation/
+- Google Cloud Pub/Sub Documentation: https://cloud.google.com/pubsub/docs
+- Apache Flink Documentation: https://nightlies.apache.org/flink/flink-docs-stable/
+- Google Cloud Dataflow Documentation: https://cloud.google.com/dataflow/docs
+- Exactly-Once Processing Patterns: https://www.confluent.io/blog/exactly-once-semantics-are-possible-heres-how-apache-kafka-does-it/
+- ISO 8583 Payment Transaction Standards
 
 ---
 
-## 🔥 Flink Streaming Analytics Jobs
+## Stream Processing Layer
 
-Two Flink jobs are provided for real‑time payment stream processing:
+The system implements two Apache Flink jobs for real-time payment stream analytics:
 
-### Job 1: Payment Funnel Analytics (`flink_jobs/payment_analytics_job.py`)
+### Payment Analytics Job (`flink_jobs/payment_analytics_job.py`)
 
-The primary analytics job that processes the raw `payment-events` Kafka stream and computes:
+**Processing Logic:**
+- **Authorization Rate Computation**: Real-time ratio of approved vs total auth attempts, maintained per merchant and per bank using `ValueState`
+- **Decline Classification**: Categorization engine splitting declines into Soft (retryable: codes `12`, `96`) vs Hard (terminal: codes `51`, `05`) with per-key counters
+- **Windowed Aggregations**: 5-minute tumbling window statistics including auth rate, decline ratio, capture rate, TPV, and unique counterparty counts
+- **Payment Funnel Tracking**: State machine implementation tracking Authorize → Capture → Reversal lifecycle with stage-wise conversion rate computation
 
-| Feature | Description | State |
-|---------|-------------|-------|
-| **Authorization Rate** | Real‑time ratio of approved vs total auth attempts, per merchant **and** per bank | Per‑key `ValueState` (fault‑tolerant) |
-| **Decline Categorization** | Splits declines into **Soft** (retryable: codes `12`, `96`) vs **Hard** (terminal: codes `51`, `05`) with per‑(merchant, bank) counters | Per‑key `ValueState` |
-| **Windowed Aggregations** | Per‑merchant and per‑bank stats over 5‑minute tumbling windows (auth rate, decline ratio, capture rate, TPV, unique counterparties) | Flink window state |
-| **Payment Funnel** | Tracks the Authorize → Capture → Reversal lifecycle per merchant with stage‑wise conversion rates | Per‑key `ValueState` |
+**State Management:**
+- Per-key `ValueState` for fault-tolerant merchant/bank metrics
+- Flink window state for temporal aggregations
+- Checkpointing enabled for failure recovery
 
-### Job 2: Fraud & Anomaly Detection (`flink_jobs/payment_fraud_alert_job.py`)
+### Fraud & Anomaly Detection Job (`flink_jobs/payment_fraud_alert_job.py`)
 
-An additional use‑case demonstrating how the same raw stream can power security analytics:
+**Detection Patterns:**
+- **Velocity Analysis**: Sliding window carding attack detection using timestamp list state
+- **Bank Health Monitoring**: Anomaly scoring for issuer banks based on soft-decline ratio thresholds with rolling buffer state
+- **Transaction Integrity**: Double-capture detection using per-payment_id counters
 
-| Feature | Description | State |
-|---------|-------------|-------|
-| **Velocity Check** | Alerts when a merchant exceeds N auth attempts in a sliding window (carding attack detection) | Per‑key `ValueState` (timestamp list) |
-| **Bank Anomaly Score** | Flags issuer banks whose soft‑decline ratio spikes above a threshold (possible bank outage) | Per‑key `ValueState` (rolling buffer) |
-| **Double‑Capture Detection** | Alerts when a single `payment_id` receives >1 CAPTURE event (system bug / double‑charge) | Per‑key `ValueState` (counter) |
+**Alert Output:**
+- Structured alert events written to PostgreSQL for operational visibility
+- Configurable thresholds for detection sensitivity
 
-### How to Deploy the Flink Jobs
+### Stream Processing Architecture
 
-#### 1. Start the Infrastructure
+**Event Source:** Kafka topic `payment-events` with 3 partitions ensuring parallel processing
 
-```bash
-docker compose up -d
-```
+**State Backend:** Flink's RocksDB state backend for scalable state management
 
-This starts Kafka, Flink (JobManager + TaskManager), PostgreSQL, and Grafana.
+**Fault Tolerance:** Exactly-once semantics via Kafka consumer group management and Flink checkpointing
 
-#### 2. Create the Kafka Topic
-
-```bash
-docker exec -it kafka kafka-topics --create --topic payment-events \
-  --bootstrap-server localhost:9092 --partitions 3 --replication-factor 1
-```
-
-#### 3. Start Producing Payment Events
-
-```bash
-python kafka_producer.py --interval 300
-```
-
-#### 4. Submit the Analytics Job to Flink
-
-```bash
-# Copy the job script into the Flink container
-docker cp flink_jobs/payment_analytics_job.py flink-jobmanager:/opt/flink/
-
-# Submit the job
-docker exec -it flink-jobmanager ./bin/flink run \
-  -py /opt/flink/payment_analytics_job.py \
-  -pyarch file:///opt/flink/lib/flink-connector-kafka-3.0.1-1.18.jar
-```
-
-Or for the fraud detection job:
-
-```bash
-docker cp flink_jobs/payment_fraud_alert_job.py flink-jobmanager:/opt/flink/
-docker exec -it flink-jobmanager ./bin/flink run \
-  -py /opt/flink/payment_fraud_alert_job.py
-```
-
-#### 5. Monitor the Job
-
-Open the Flink Dashboard at **http://localhost:8081** to see:
-- Running job graphs with operator metrics
-- Backpressure, checkpoint sizes, and latency
-- TaskManager logs for debugging
-
-#### 6. View Analytics in PostgreSQL
-
-```bash
-docker exec -it postgresql psql -U user -d payment_analytics
-
--- Check merchant auth rates
-SELECT * FROM merchant_auth_rates;
-
--- Check latest window stats
-SELECT * FROM merchant_window_stats ORDER BY window_start DESC LIMIT 10;
-
--- Check anomaly alerts
-SELECT * FROM anomaly_alerts ORDER BY detected_at DESC LIMIT 10;
-```
-
-#### 7. Visualize in Grafana
-
-Open **http://localhost:3000** (admin / admin) and add a PostgreSQL data source:
-- Host: `postgresql:5432`
-- Database: `payment_analytics`
-- User: `user`
-- Password: `password`
-
-Then build dashboards for:
-- **Authorization Rate** over time (per merchant / per bank)
-- **Decline Breakdown** (soft vs hard by merchant)
-- **Payment Funnel** conversion rates
-- **Anomaly Alerts** timeline
-
-### Alternative Use‑Cases for the Same Stream
-
-The raw `payment-events` Kafka stream can power many other analytics:
-
-| Use‑Case | Description | Flink Approach |
-|----------|-------------|----------------|
-| **TPV Dashboard** | Real‑time Total Payment Volume by merchant, currency, country | Windowed `SUM(amount)` aggregations |
-| **Latency Tracking** | Time between Authorization → Capture (payment processing speed) | `KeyedProcessFunction` with timer |
-| **Retry Analysis** | Track soft‑decline → retry → success/failure rates | Stateful join on `payment_id` |
-| **Cross‑Border Payments** | Flag transactions where country ≠ issuer bank country | `RichMapFunction` with enrichment |
-| **Merchant Ranking** | Top merchants by volume, approval rate, or decline rate | Windowed sorting / `TopN` function |
-| **Real‑time Alerts** | Slack / email alerts when auth rate drops below threshold | Side outputs + external sink |
-| **Settlement Projections** | Predict daily settlement amounts based on current capture rate | Windowed `SUM` with projection |
+**Scalability:** Horizontal scaling through Kafka partition parallelism and Flink TaskManager slots
