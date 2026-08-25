@@ -28,7 +28,7 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
       KAFKA_LISTENERS: PLAINTEXT://:9092,PLAINTEXT_INTERNAL://:29092
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092,PLAINTEXT_INTERNAL://kafka:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_INTERNAL://kafka:29092
       KAFKA_TRANSACTIONAL_ID_REPLICATION_FACTOR: 1
 
   kafka-ui:
@@ -51,9 +51,14 @@ services:
       - "8081:8081"
     command: jobmanager
     environment:
-      - JOB_MANAGER_RPC_ADDRESS=flink-jobmanager
+      JOB_MANAGER_RPC_ADDRESS: flink-jobmanager
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        rest.address: flink-jobmanager
+        rest.bind-address: 0.0.0.0
+        rest.port: 8081
     volumes:
-      - ./flink_jobs:/opt/flink/usrlib/flink_jobs # Mount your Flink job scripts
+      - ./flink_jobs:/opt/flink/usrlib/flink_jobs
     depends_on:
       - kafka
 
@@ -65,9 +70,12 @@ services:
       - kafka
     command: taskmanager
     environment:
-      - JOB_MANAGER_RPC_ADDRESS=flink-jobmanager
+      JOB_MANAGER_RPC_ADDRESS: flink-jobmanager
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        taskmanager.numberOfTaskSlots: 2
     volumes:
-      - ./flink_jobs:/opt/flink/usrlib/flink_jobs # Mount your Flink job scripts
+      - ./flink_jobs:/opt/flink/usrlib/flink_jobs
 
   postgresql:
     image: postgres:16
@@ -75,9 +83,9 @@ services:
     ports:
       - "5432:5432"
     environment:
-      POSTGRES_DB: payment_analytics
-      POSTGRES_USER: user
-      POSTGRES_PASSWORD: password  # CHANGE THIS IN PRODUCTION!
+      POSTGRES_DB: ${POSTGRES_DB:-payment_analytics}
+      POSTGRES_USER: ${POSTGRES_USER:-user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./sql/init_schema.sql:/docker-entrypoint-initdb.d/01_init_schema.sql
@@ -88,8 +96,8 @@ services:
     ports:
       - "3000:3000"
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin # CHANGE THIS IN PRODUCTION!
+      GF_SECURITY_ADMIN_USER: ${GF_SECURITY_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-admin}
     depends_on:
       - postgresql
     volumes:
