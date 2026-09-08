@@ -1,8 +1,13 @@
 version: '3.7'
 
+x-flink-image: &flink-image
+  build:
+    context: .
+    dockerfile: Dockerfile.flink
+
 services:
   zookeeper:
-    image: confluentinc/cp-zookeeper:7.3.0
+    image: confluentinc/cp-zookeeper:7.5.0
     container_name: zookeeper
     ports:
       - "2181:2181"
@@ -11,7 +16,7 @@ services:
       ZOOKEEPER_TICK_TIME: 2000
 
   kafka:
-    image: confluentinc/cp-kafka:7.3.0
+    image: confluentinc/cp-kafka:7.5.0
     container_name: kafka
     ports:
       - "9092:9092"
@@ -45,7 +50,7 @@ services:
       - zookeeper
 
   flink-jobmanager:
-    image: apache/flink:1.18
+    <<: *flink-image
     container_name: flink-jobmanager
     ports:
       - "8081:8081"
@@ -63,7 +68,7 @@ services:
       - kafka
 
   flink-taskmanager:
-    image: apache/flink:1.18
+    <<: *flink-image
     container_name: flink-taskmanager
     depends_on:
       - flink-jobmanager

@@ -1,0 +1,39 @@
+FROM apache/flink:1.20
+
+# Install Python and necessary tools
+RUN apt-get update && \
+    apt-get install -y python3 python3-pip python-is-python3 wget curl && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+# Verify Python installation
+RUN which python3 && python3 --version
+
+WORKDIR /opt/flink
+
+# Download required connector JARs
+RUN echo "Downloading Flink connectors and dependencies..." && \
+    cd lib && \
+    \
+    echo "1. Kafka Connector..." && \
+    wget -q https://repo.maven.apache.org/maven2/org/apache/flink/flink-connector-kafka/3.1.0-1.20/flink-connector-kafka-3.1.0-1.20.jar && \
+    \
+    echo "2. Kafka Clients (REQUIRED)..." && \
+    wget -q https://repo.maven.apache.org/maven2/org/apache/kafka/kafka-clients/3.6.0/kafka-clients-3.6.0.jar && \
+    \
+    echo "3. PostgreSQL JDBC..." && \
+    wget -q https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.1/postgresql-42.7.1.jar && \
+    \
+    cd /opt/flink && \
+    echo "=== Downloaded JARs ===" && \
+    ls -lh lib/flink-connector-kafka* lib/kafka-clients* lib/postgresql* 2>/dev/null || echo "Some downloads may have failed"
+
+# Install Python dependencies (PyFlink is already in base image)
+COPY requirements.txt .
+RUN pip3 install --no-cache-dir --default-timeout=1000 -r requirements.txt
+
+# Copy Flink Python jobs
+COPY flink_jobs/ ./flink_jobs/
+
+# Set PYTHONPATH for Flink
+ENV PYTHONPATH=/opt/flink/lib/python:/opt/flink/usrlib/flink_jobs:$PYTHONPATH
