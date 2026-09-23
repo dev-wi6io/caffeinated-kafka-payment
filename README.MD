@@ -14,45 +14,9 @@ Digital wallet platforms require real-time visibility into payment transaction p
 
 ## Architecture
 
-The system is implemented using two deployment models: a cloud-native GCP architecture and a local development environment using Kafka and Flink.
-
-### GCP Cloud-Native Architecture
-
-```mermaid
-flowchart LR
-    subgraph Data_Generation["📱 Data Generation"]
-        A["Python Script<br/>(Mock Google Pay App)"]
-    end
-
-    subgraph Ingestion["📥 Ingestion"]
-        B["Google Cloud Pub/Sub"]
-    end
-
-    subgraph Processing["⚙️ Processing"]
-        C["Google Cloud Dataflow<br/>(Apache Beam)"]
-    end
-
-    subgraph Storage["💾 Storage & Analytics"]
-        D["Google BigQuery<br/>(Partitioned & Clustered)"]
-    end
-
-    subgraph Dashboard["📊 Dashboarding"]
-        E["Looker Studio"]
-    end
-
-    A -->|"Stream payment events"| B
-    B -->|"Real-time processing"| C
-    C -->|"Authorization rates<br/>Soft/Hard decline routing"| D
-    D -->|"Query & visualize"| E
-```
-
-**Components:**
-
-- **Data Generation**: Python-based mock Google Pay application generating payment events (Authorization, Capture, Reversal, Decline with ISO 8583 codes)
-- **Ingestion Layer**: Google Cloud Pub/Sub topic handling high-throughput event streaming with horizontal scaling
-- **Stream Processing**: Cloud Dataflow (Apache Beam) jobs performing real-time aggregation and decline categorization
-- **Storage**: BigQuery partitioned and clustered fact tables optimized for analytical queries on payment transaction data
-- **Visualization**: Looker Studio dashboards displaying TPV, auth latency percentiles, and decline analysis by geography/bank
+The system is implemented using two deployment models:
+- **Local Development**: Kafka + Flink (see below)
+- **GCP Cloud-Native**: Cloud Pub/Sub + Dataflow + BigQuery (see [README_GCP.md](README_GCP.md))
 
 ### Local Development Architecture (Kafka + Flink)
 
@@ -159,22 +123,15 @@ Financial data accuracy requires guaranteed exactly-once processing despite fail
 
 ### Local Development Stack
 - **Container Runtime**: Docker 20.10+ with Docker Compose v2
-- **Message Broker**: Apache Kafka 3.0+ (confluentinc/cp-kafka:latest)
-- **Stream Processor**: Apache Flink 1.18+ (flink:1.18-python) with Python API
+- **Message Broker**: Apache Kafka 3.0+ (confluentinc/cp-kafka:7.5.0)
+- **Stream Processor**: Apache Flink 1.20+ (apache/flink:1.20) with Python API
 - **Database**: PostgreSQL 15+ with JDBC driver for Flink connectivity
 - **Visualization**: Grafana 10+ with PostgreSQL data source plugin
 - **Runtime**: Python 3.10+ with dependencies in `requirements.txt`
 
-### GCP Production Stack
-- **Event Ingestion**: Google Cloud Pub/Sub with topic partitioning
-- **Stream Processing**: Cloud Dataflow (Apache Beam 2.50+) with streaming engine
-- **Analytics Warehouse**: BigQuery with partitioned tables (partitioning by ingestion time, clustering by merchant_id/bank_id)
-- **Visualization**: Looker Studio with BigQuery connector
-- **IAM**: Service accounts with least-privilege access to Pub/Sub, Dataflow, and BigQuery
-
 ### Data Schema
 
-**Payment Event Schema (Kafka/PubSub message format):**
+**Payment Event Schema (Kafka message format):**
 ```json
 {
   "payment_id": "UUID",
@@ -192,11 +149,13 @@ Financial data accuracy requires guaranteed exactly-once processing despite fail
 }
 ```
 
-**Database Tables (PostgreSQL/BigQuery):**
+**Database Tables (PostgreSQL):**
 - `merchant_auth_rates`: Real-time authorization rates per merchant
 - `merchant_window_stats`: Windowed aggregation results (5-minute tumbling windows)
 - `anomaly_alerts`: Fraud and anomaly detection alerts
 - `payment_transactions`: Raw payment event sink (optional, for debugging)
+
+For GCP production deployment specifications, see [README_GCP.md](README_GCP.md).
 
 ## References
 
